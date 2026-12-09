@@ -12,17 +12,16 @@ package executor
 
 import (
 	"crypto/sha256"
-	"encoding/json"
 	"fmt"
 	"strings"
 
+	"github.com/MoeForge/moego/json"
+	"github.com/MoeForge/moego/ojson"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
 	log "github.com/sirupsen/logrus"
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
 )
 
-func legacyAntigravityFunctionResponseContentIndexForReplay(payload []byte, itemResult gjson.Result) (int, string, bool) {
+func legacyAntigravityFunctionResponseContentIndexForReplay(payload []byte, itemResult ojson.Result) (int, string, bool) {
 	callID := strings.TrimSpace(itemResult.Get("call_id").String())
 	name := strings.TrimSpace(itemResult.Get("name").String())
 	args := itemResult.Get("args")
@@ -81,17 +80,17 @@ func legacyAntigravityFunctionCallPartLocation(payload []byte, callID string) (c
 		if !parts.IsArray() {
 			continue
 		}
-		for partIndex, part := range parts.Array() {
+		for pi, part := range parts.Array() {
 			fc := part.Get("functionCall")
 			if fc.Exists() && strings.TrimSpace(fc.Get("id").String()) == callID {
-				return ci, partIndex, true
+				return ci, pi, true
 			}
 		}
 	}
 	return -1, -1, false
 }
 
-func legacyAntigravityFunctionCallPartLocationForReplayWithSchemas(payload []byte, itemResult gjson.Result, toolSchemas map[string]any) (contentIndex int, partIndex int, ok bool) {
+func legacyAntigravityFunctionCallPartLocationForReplayWithSchemas(payload []byte, itemResult ojson.Result, toolSchemas map[string]any) (contentIndex int, partIndex int, ok bool) {
 	name := strings.TrimSpace(itemResult.Get("name").String())
 	args := itemResult.Get("args")
 	if name == "" || !args.Exists() {
@@ -109,24 +108,24 @@ func legacyAntigravityFunctionCallPartLocationForReplayWithSchemas(payload []byt
 		if candidateID == "" {
 			continue
 		}
-		ci, partIndex, found := legacyAntigravityFunctionCallPartLocation(payload, candidateID)
+		ci, pi, found := legacyAntigravityFunctionCallPartLocation(payload, candidateID)
 		if !found {
 			continue
 		}
 		if legacyAntigravityReplayItemContextMatches(payload, itemResult, ci) {
-			fc := gjson.GetBytes(payload, fmt.Sprintf("request.contents.%d.parts.%d.functionCall", ci, partIndex))
+			fc := ojson.GetBytes(payload, fmt.Sprintf("request.contents.%d.parts.%d.functionCall", ci, pi))
 			if antigravityFunctionCallMatchesReplayItem(fc, itemResult, toolSchemas) {
-				return ci, partIndex, true
+				return ci, pi, true
 			}
 			log.Debugf("antigravity replay: located call %q at contents[%d].parts[%d] but name/args did not match ledger item (opaque_id=%t)",
-				name, ci, partIndex, util.IsGeminiClaudeToolUseID(candidateID))
+				name, ci, pi, util.IsGeminiClaudeToolUseID(candidateID))
 			return -1, -1, false
 		}
 		// The candidate ID matched exactly, so callID+name+args are already proven
 		// identical. Only the surrounding context drifted, which invalidates the
 		// cached signature but not the tool identity.
 		log.Debugf("antigravity replay: exact tool ID match for %q at contents[%d].parts[%d] rejected by context hash (opaque_id=%t)",
-			name, ci, partIndex, util.IsGeminiClaudeToolUseID(candidateID))
+			name, ci, pi, util.IsGeminiClaudeToolUseID(candidateID))
 		return -1, -1, false
 	}
 	contents := util.GetGJSONBytesNoCopy(payload, "request.contents")
@@ -141,13 +140,13 @@ func legacyAntigravityFunctionCallPartLocationForReplayWithSchemas(payload []byt
 		}
 		wantedOccurrence := int(targetOccurrence.Int())
 		occurrence := 0
-		for partIndex, part := range contentArr[cachedCI].Get("parts").Array() {
+		for pi, part := range contentArr[cachedCI].Get("parts").Array() {
 			fc := part.Get("functionCall")
 			if !fc.Exists() || (util.IsGeminiClaudeToolUseID(fc.Get("id").String()) && fc.Get("id").String() != util.GeminiClaudeToolUseID(callID, name, args.Raw)) || !antigravityFunctionCallMatchesReplayItem(fc, itemResult, toolSchemas) {
 				continue
 			}
 			if occurrence == wantedOccurrence {
-				return cachedCI, partIndex, true
+				return cachedCI, pi, true
 			}
 			occurrence++
 		}
@@ -159,13 +158,13 @@ func legacyAntigravityFunctionCallPartLocationForReplayWithSchemas(payload []byt
 		if !legacyAntigravityReplayItemContextMatches(payload, itemResult, ci) {
 			continue
 		}
-		for partIndex, part := range content.Get("parts").Array() {
+		for pi, part := range content.Get("parts").Array() {
 			fc := part.Get("functionCall")
 			if !fc.Exists() || (util.IsGeminiClaudeToolUseID(fc.Get("id").String()) && fc.Get("id").String() != util.GeminiClaudeToolUseID(callID, name, args.Raw)) {
 				continue
 			}
 			if antigravityFunctionCallMatchesReplayItem(fc, itemResult, toolSchemas) {
-				matches = append(matches, [2]int{ci, partIndex})
+				matches = append(matches, [2]int{ci, pi})
 			}
 		}
 	}
@@ -175,7 +174,7 @@ func legacyAntigravityFunctionCallPartLocationForReplayWithSchemas(payload []byt
 	return -1, -1, false
 }
 
-func legacyAntigravityFunctionCallProvenanceLocation(payload []byte, itemResult gjson.Result, toolSchemas map[string]any) (contentIndex int, partIndex int, ok bool) {
+func legacyAntigravityFunctionCallProvenanceLocation(payload []byte, itemResult ojson.Result, toolSchemas map[string]any) (contentIndex int, partIndex int, ok bool) {
 	name := strings.TrimSpace(itemResult.Get("name").String())
 	args := itemResult.Get("args")
 	callID := strings.TrimSpace(itemResult.Get("call_id").String())
@@ -186,26 +185,26 @@ func legacyAntigravityFunctionCallProvenanceLocation(payload []byte, itemResult 
 	if stableID == "" || stableID == callID {
 		return -1, -1, false
 	}
-	ci, partIndex, found := legacyAntigravityFunctionCallPartLocation(payload, stableID)
+	ci, pi, found := legacyAntigravityFunctionCallPartLocation(payload, stableID)
 	if !found {
 		return -1, -1, false
 	}
-	fc := gjson.GetBytes(payload, fmt.Sprintf("request.contents.%d.parts.%d.functionCall", ci, partIndex))
+	fc := ojson.GetBytes(payload, fmt.Sprintf("request.contents.%d.parts.%d.functionCall", ci, pi))
 	if !antigravityFunctionCallMatchesReplayItem(fc, itemResult, toolSchemas) {
 		return -1, -1, false
 	}
-	return ci, partIndex, true
+	return ci, pi, true
 }
 
-func legacyAntigravityRequestHasThoughtSignatureAt(payload []byte, itemResult gjson.Result) bool {
+func legacyAntigravityRequestHasThoughtSignatureAt(payload []byte, itemResult ojson.Result) bool {
 	partPath, ok := legacyAntigravityThoughtSignatureReplayPartPath(payload, itemResult)
 	if !ok {
 		return false
 	}
-	return antigravityHasNativeThoughtSignature(gjson.GetBytes(payload, partPath+".thoughtSignature").String())
+	return antigravityHasNativeThoughtSignature(ojson.GetBytes(payload, partPath+".thoughtSignature").String())
 }
 
-func legacyAntigravityThoughtSignatureReplayPartPath(payload []byte, itemResult gjson.Result) (string, bool) {
+func legacyAntigravityThoughtSignatureReplayPartPath(payload []byte, itemResult ojson.Result) (string, bool) {
 	ci := int(itemResult.Get("contentIndex").Int())
 	contents := util.GetGJSONBytesNoCopy(payload, "request.contents")
 	if !contents.IsArray() {
@@ -232,29 +231,29 @@ func legacyAntigravityThoughtSignatureReplayPartPath(payload []byte, itemResult 
 		if targetOccurrence := itemResult.Get("targetOccurrence"); targetOccurrence.Exists() {
 			wanted := int(targetOccurrence.Int())
 			occurrence := 0
-			for partIndex, part := range partArr {
+			for pi, part := range partArr {
 				kind, fingerprint := antigravityReplayPartFingerprint(part)
 				if fingerprint != targetHash || (targetKind != "" && kind != targetKind) {
 					continue
 				}
 				if occurrence == wanted {
-					return fmt.Sprintf("request.contents.%d.parts.%d", ci, partIndex), true
+					return fmt.Sprintf("request.contents.%d.parts.%d", ci, pi), true
 				}
 				occurrence++
 			}
 			return "", false
 		}
-		partIndex := int(itemResult.Get("partIndex").Int())
-		if partIndex >= 0 && partIndex < len(partArr) {
-			kind, fingerprint := antigravityReplayPartFingerprint(partArr[partIndex])
+		pi := int(itemResult.Get("partIndex").Int())
+		if pi >= 0 && pi < len(partArr) {
+			kind, fingerprint := antigravityReplayPartFingerprint(partArr[pi])
 			if fingerprint == targetHash && (targetKind == "" || kind == targetKind) {
-				return fmt.Sprintf("request.contents.%d.parts.%d", ci, partIndex), true
+				return fmt.Sprintf("request.contents.%d.parts.%d", ci, pi), true
 			}
 		}
-		for partIndex, part := range partArr {
+		for pi, part := range partArr {
 			kind, fingerprint := antigravityReplayPartFingerprint(part)
 			if fingerprint == targetHash && (targetKind == "" || kind == targetKind) {
-				return fmt.Sprintf("request.contents.%d.parts.%d", ci, partIndex), true
+				return fmt.Sprintf("request.contents.%d.parts.%d", ci, pi), true
 			}
 		}
 		return "", false
@@ -265,10 +264,10 @@ func legacyAntigravityThoughtSignatureReplayPartPath(payload []byte, itemResult 
 	if !legacyAntigravityReplayItemContextMatches(payload, itemResult, ci) {
 		return "", false
 	}
-	partIndex := int(itemResult.Get("partIndex").Int())
-	if partIndex >= 0 && partIndex < len(partArr) && partArr[partIndex].Type != gjson.Null {
-		if kind, _ := antigravityReplayPartFingerprint(partArr[partIndex]); kind != "" {
-			return fmt.Sprintf("request.contents.%d.parts.%d", ci, partIndex), true
+	pi := int(itemResult.Get("partIndex").Int())
+	if pi >= 0 && pi < len(partArr) && partArr[pi].Type != ojson.Null {
+		if kind, _ := antigravityReplayPartFingerprint(partArr[pi]); kind != "" {
+			return fmt.Sprintf("request.contents.%d.parts.%d", ci, pi), true
 		}
 	}
 	// Legacy cache entries may point at a streamed signature-only part after
@@ -293,7 +292,7 @@ func legacyAntigravityReplayContextFingerprint(payload []byte, beforeContentInde
 	}
 	var context strings.Builder
 	for _, path := range []string{"request.systemInstruction", "request.tools", "request.toolConfig"} {
-		if value := gjson.GetBytes(payload, path); value.Exists() {
+		if value := ojson.GetBytes(payload, path); value.Exists() {
 			context.WriteString(path)
 			context.WriteByte('\x00')
 			context.Write(antigravityCanonicalReplayJSON([]byte(value.Raw)))
@@ -308,10 +307,10 @@ func legacyAntigravityReplayContextFingerprint(payload []byte, beforeContentInde
 		if !parts.IsArray() {
 			continue
 		}
-		parts.ForEach(func(_, part gjson.Result) bool {
+		parts.ForEach(func(_, part ojson.Result) bool {
 			normalized := []byte(part.Raw)
 			for _, signaturePath := range []string{"thoughtSignature", "thought_signature", "extra_content.google.thought_signature"} {
-				normalized, _ = sjson.DeleteBytes(normalized, signaturePath)
+				normalized, _ = ojson.DeleteBytes(normalized, signaturePath)
 			}
 			context.Write(antigravityCanonicalReplayJSON(normalized))
 			context.WriteByte('\x00')
@@ -325,14 +324,14 @@ func legacyAntigravityReplayContextFingerprint(payload []byte, beforeContentInde
 	return fmt.Sprintf("%x", sum[:])
 }
 
-func legacyAntigravityReplayItemContextMatches(payload []byte, itemResult gjson.Result, contentIndex int) bool {
+func legacyAntigravityReplayItemContextMatches(payload []byte, itemResult ojson.Result, contentIndex int) bool {
 	expected := strings.TrimSpace(itemResult.Get("contextHash").String())
 	return expected == "" || expected == legacyAntigravityReplayContextFingerprint(payload, contentIndex)
 }
 
 func legacyAntigravitySetReplayItemContextHash(item []byte, payload []byte, contentIndex int) []byte {
 	if contextHash := legacyAntigravityReplayContextFingerprint(payload, contentIndex); contextHash != "" {
-		item, _ = sjson.SetBytes(item, "contextHash", contextHash)
+		item, _ = ojson.SetBytes(item, "contextHash", contextHash)
 	}
 	return item
 }
@@ -341,7 +340,7 @@ func legacyInsertAntigravityReasoningReplayItemsWithSchemas(payload []byte, item
 	out := payload
 	changed := false
 	for _, item := range items {
-		itemResult := gjson.ParseBytes(item)
+		itemResult := ojson.ParseBytes(item)
 		switch strings.TrimSpace(itemResult.Get("type").String()) {
 		case "thought_signature":
 			sig := strings.TrimSpace(itemResult.Get("thoughtSignature").String())
@@ -353,12 +352,12 @@ func legacyInsertAntigravityReasoningReplayItemsWithSchemas(payload []byte, item
 				continue
 			}
 			path := partPath + ".thoughtSignature"
-			if antigravityHasNativeThoughtSignature(gjson.GetBytes(out, path).String()) {
+			if antigravityHasNativeThoughtSignature(ojson.GetBytes(out, path).String()) {
 				continue
 			}
 			ci := int(itemResult.Get("contentIndex").Int())
 			out = antigravityRemoveThoughtSignatureFromOtherParts(out, ci, sig, partPath)
-			updated, err := sjson.SetBytes(out, path, sig)
+			updated, err := ojson.SetBytes(out, path, sig)
 			if err != nil {
 				continue
 			}
@@ -375,7 +374,7 @@ func legacyInsertAntigravityReasoningReplayItemsWithSchemas(payload []byte, item
 	return out, changed
 }
 
-func legacyMergeAntigravityFunctionCallPartReplayWithSchemas(payload []byte, itemResult gjson.Result, toolSchemas map[string]any) ([]byte, bool) {
+func legacyMergeAntigravityFunctionCallPartReplayWithSchemas(payload []byte, itemResult ojson.Result, toolSchemas map[string]any) ([]byte, bool) {
 	name := strings.TrimSpace(itemResult.Get("name").String())
 	args := itemResult.Get("args")
 	callID := strings.TrimSpace(itemResult.Get("call_id").String())
@@ -383,16 +382,16 @@ func legacyMergeAntigravityFunctionCallPartReplayWithSchemas(payload []byte, ite
 	if name == "" || !args.Exists() {
 		return payload, false
 	}
-	if ci, partIndex, exists := legacyAntigravityFunctionCallPartLocationForReplayWithSchemas(payload, itemResult, toolSchemas); exists {
+	if ci, pi, exists := legacyAntigravityFunctionCallPartLocationForReplayWithSchemas(payload, itemResult, toolSchemas); exists {
 		_, allowLegacyIDRestore := toolSchemas[name]
-		return restoreAntigravityNativeFunctionCallReplay(payload, ci, partIndex, itemResult, allowLegacyIDRestore, true)
+		return restoreAntigravityNativeFunctionCallReplay(payload, ci, pi, itemResult, allowLegacyIDRestore, true)
 	}
 	// The context drifted, but an exact opaque ID match still proves this call's
 	// identity. Gemini validates a thought signature's own integrity and nothing
 	// about the history around it, so the drift costs the signature nothing: restore
 	// the native call and its signature rather than making the model re-reason.
-	if ci, partIndex, exists := legacyAntigravityFunctionCallProvenanceLocation(payload, itemResult, toolSchemas); exists {
-		return restoreAntigravityNativeFunctionCallReplay(payload, ci, partIndex, itemResult, false, true)
+	if ci, pi, exists := legacyAntigravityFunctionCallProvenanceLocation(payload, itemResult, toolSchemas); exists {
+		return restoreAntigravityNativeFunctionCallReplay(payload, ci, pi, itemResult, false, true)
 	}
 	if callID != "" {
 		stableID := util.GeminiClaudeToolUseID(callID, name, args.Raw)
@@ -405,7 +404,7 @@ func legacyMergeAntigravityFunctionCallPartReplayWithSchemas(payload []byte, ite
 		}
 		if frIndex, currentResponseID, ok := legacyAntigravityFunctionResponseContentIndexForReplay(payload, itemResult); ok {
 			parallelModelIndex := frIndex - 1
-			if parallelModelIndex >= 0 && strings.EqualFold(strings.TrimSpace(gjson.GetBytes(payload, fmt.Sprintf("request.contents.%d.role", parallelModelIndex)).String()), "model") && legacyAntigravityReplayItemContextMatches(payload, itemResult, parallelModelIndex) {
+			if parallelModelIndex >= 0 && strings.EqualFold(strings.TrimSpace(ojson.GetBytes(payload, fmt.Sprintf("request.contents.%d.role", parallelModelIndex)).String()), "model") && legacyAntigravityReplayItemContextMatches(payload, itemResult, parallelModelIndex) {
 				if updated, appended := appendAntigravityFunctionCallToModelContent(payload, parallelModelIndex, name, callID, sig, args); appended {
 					return restoreAntigravityFunctionResponseReplayIdentity(updated, currentResponseID, callID, name), true
 				}
@@ -426,17 +425,17 @@ func legacyMergeAntigravityFunctionCallPartReplayWithSchemas(payload []byte, ite
 	if ci < 0 || !legacyAntigravityReplayItemContextMatches(payload, itemResult, ci) {
 		return payload, false
 	}
-	partIndex := int(itemResult.Get("partIndex").Int())
+	pi := int(itemResult.Get("partIndex").Int())
 	out := payload
 	changed := false
 
-	partPath, exists := antigravityExistingReplayPartPath(out, ci, partIndex)
+	partPath, exists := antigravityExistingReplayPartPath(out, ci, pi)
 	if !exists {
 		fc := map[string]any{"name": name}
 		if callID != "" {
 			fc["id"] = callID
 		}
-		if args.Type == gjson.String {
+		if args.Type == ojson.String {
 			fc["args"] = args.String()
 		} else {
 			var parsed any
@@ -448,27 +447,27 @@ func legacyMergeAntigravityFunctionCallPartReplayWithSchemas(payload []byte, ite
 		if sig != "" {
 			part["thoughtSignature"] = sig
 		}
-		if updated, err := sjson.SetBytes(out, antigravityReplayPartWritePath(out, ci, partIndex), part); err == nil {
+		if updated, err := ojson.SetBytes(out, antigravityReplayPartWritePath(out, ci, pi), part); err == nil {
 			return updated, true
 		}
 		return payload, false
 	}
 
 	pathSig := partPath + ".thoughtSignature"
-	if sig != "" && !antigravityHasNativeThoughtSignature(gjson.GetBytes(out, pathSig).String()) {
+	if sig != "" && !antigravityHasNativeThoughtSignature(ojson.GetBytes(out, pathSig).String()) {
 		out = antigravityRemoveThoughtSignatureFromOtherParts(out, ci, sig, partPath)
-		if updated, err := sjson.SetBytes(out, pathSig, sig); err == nil {
+		if updated, err := ojson.SetBytes(out, pathSig, sig); err == nil {
 			out = updated
 			changed = true
 		}
 	}
 	pathFC := partPath + ".functionCall"
-	if !gjson.GetBytes(out, pathFC).Exists() {
+	if !ojson.GetBytes(out, pathFC).Exists() {
 		fc := map[string]any{"name": name}
 		if callID != "" {
 			fc["id"] = callID
 		}
-		if args.Type == gjson.String {
+		if args.Type == ojson.String {
 			fc["args"] = args.String()
 		} else {
 			var parsed any
@@ -476,7 +475,7 @@ func legacyMergeAntigravityFunctionCallPartReplayWithSchemas(payload []byte, ite
 				fc["args"] = parsed
 			}
 		}
-		if updated, err := sjson.SetBytes(out, pathFC, fc); err == nil {
+		if updated, err := ojson.SetBytes(out, pathFC, fc); err == nil {
 			out = updated
 			changed = true
 		}
