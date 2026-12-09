@@ -84,7 +84,8 @@ func GetKimiModels() []*ModelInfo {
 
 // GetAntigravityModels returns the standard Antigravity model definitions.
 func GetAntigravityModels() []*ModelInfo {
-	return cloneModelInfos(getModels().Antigravity)
+	data := getModels()
+	return withAntigravityVariants(cloneModelInfos(data.Antigravity), data.Gemini)
 }
 
 var staticDevinModels = []*ModelInfo{
